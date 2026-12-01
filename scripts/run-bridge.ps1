@@ -1,4 +1,5 @@
 #requires -Version 5.1
+
 <#
 .SYNOPSIS
     Run the Companion Daemon against the live WC3 map bridge (w3ts File format).
@@ -8,6 +9,10 @@
     (game -> daemon) and writes TavernDirective.txt (daemon -> game), both in the
     w3ts File on-disk format (--wc3). Load a Tavern bridge map in Reforged, then
     run this. Ctrl-C to stop.
+
+.PARAMETER Real
+    Use the real Ollama models instead of the fake LLM; starts Ollama if it is not
+    already serving.
 
 .EXAMPLE
     ./scripts/run-bridge.ps1            # fake LLM (fast, deterministic first test)

@@ -1,15 +1,25 @@
 #requires -Version 5.1
+
 <#
 .SYNOPSIS
-    Tavern environment setup — Ollama (LLM) + Piper (TTS) + whisper.cpp (STT).
+    Tavern environment setup: Ollama (LLM) + Piper (TTS) + whisper.cpp (STT).
 
 .DESCRIPTION
     Reproduces the full local toolchain the Companion Daemon and Voice Frontend
-    depend on. Idempotent — safe to re-run; existing pieces are skipped.
+    depend on. Idempotent, so safe to re-run; existing pieces are skipped.
 
       1. Install Ollama (via winget) if missing; ensure the server is up at :11434.
       2. Pull the LLM models and verify they registered.
       3. Download Piper + whisper.cpp binaries and models into <repo>/tools.
+
+.PARAMETER OllamaHost
+    The Ollama server to check and pull models through.
+
+.PARAMETER Models
+    The models to pull.
+
+.PARAMETER SkipVoice
+    Set up the LLM only, without the Piper and whisper.cpp voice tooling.
 
 .EXAMPLE
     ./scripts/setup.ps1
@@ -32,16 +42,77 @@ $ProgressPreference = "SilentlyContinue"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ToolsDir = Join-Path $RepoRoot "tools"
 
-function Write-Step { param($m) Write-Host "==> $m" -ForegroundColor Cyan }
-function Write-Good { param($m) Write-Host "    OK  $m" -ForegroundColor Green }
-function Write-Note { param($m) Write-Host "    !!  $m" -ForegroundColor Yellow }
+function Write-Step {
+    <#
+    .SYNOPSIS
+        Prints a step heading, in cyan.
+    .PARAMETER m
+        The step.
+    .EXAMPLE
+        Write-Step "Checking for Ollama..."
+    #>
+    [CmdletBinding()]
+    param([string]$m)
+    Write-Host "==> $m" -ForegroundColor Cyan
+}
+
+function Write-Good {
+    <#
+    .SYNOPSIS
+        Prints a success line, in green.
+    .PARAMETER m
+        What succeeded.
+    .EXAMPLE
+        Write-Good "Found ollama.exe"
+    #>
+    [CmdletBinding()]
+    param([string]$m)
+    Write-Host "    OK  $m" -ForegroundColor Green
+}
+
+function Write-Note {
+    <#
+    .SYNOPSIS
+        Prints a warning line, in yellow.
+    .PARAMETER m
+        The warning.
+    .EXAMPLE
+        Write-Note "Ollama not found; installing via winget..."
+    #>
+    [CmdletBinding()]
+    param([string]$m)
+    Write-Host "    !!  $m" -ForegroundColor Yellow
+}
 
 function Test-Ollama {
+    <#
+    .SYNOPSIS
+        Tests whether the Ollama server at $OllamaHost answers within five seconds.
+    .EXAMPLE
+        if (-not (Test-Ollama)) { Start-Process ollama -ArgumentList serve }
+    .OUTPUTS
+        System.Boolean. Whether it answered.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
     try { Invoke-RestMethod -Uri "$OllamaHost/api/tags" -TimeoutSec 5 | Out-Null; return $true }
     catch { return $false }
 }
 
-function Get-File($url, $out) {
+function Get-File {
+    <#
+    .SYNOPSIS
+        Downloads a file unless it is already there, creating its folder.
+    .PARAMETER url
+        Where to download it from.
+    .PARAMETER out
+        Where to save it.
+    .EXAMPLE
+        Get-File "https://example.com/model.bin" "$ToolsDir\models\model.bin"
+    #>
+    [CmdletBinding()]
+    param([string]$url, [string]$out)
     if (Test-Path $out) { Write-Good "have $(Split-Path $out -Leaf)"; return }
     New-Item -ItemType Directory -Force -Path (Split-Path $out -Parent) | Out-Null
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out

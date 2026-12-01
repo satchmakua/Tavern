@@ -23,7 +23,12 @@ function raceName(p: player): string {
   return "Unknown";
 }
 
-/** Is this an active user/computer player we should report? */
+/**
+ * Is this an active user/computer player we should report?
+ *
+ * @param p - The player.
+ * @returns Whether it is playing, under a user or the computer.
+ */
 function isActive(p: player): boolean {
   const ctrl = GetPlayerController(p);
   return (
@@ -46,7 +51,11 @@ function playerJson(p: player, localHuman: player): string {
   );
 }
 
-/** Serialize the current board and write it for the daemon to read. */
+/**
+ * Serialize the current board and write it for the daemon to read.
+ *
+ * @param gameSeconds - The game clock, in seconds.
+ */
 export function exportState(gameSeconds: number): void {
   const localHuman = Player(0)!;
   const parts: string[] = [];

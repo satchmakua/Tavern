@@ -16,6 +16,10 @@ interface Captured {
 
 let buffer: Captured[] = [];
 
+/**
+ * Register the chat trigger: on the host, every non-empty line a human player types is
+ * buffered for the next state export.
+ */
 export function initChatCapture(): void {
   const t = CreateTrigger();
   for (let i = 0; i < bj_MAX_PLAYERS; i++) {
@@ -32,7 +36,11 @@ export function initChatCapture(): void {
   });
 }
 
-/** Return and clear the buffered human chat lines. */
+/**
+ * Return and clear the buffered human chat lines.
+ *
+ * @returns The lines captured since the last drain, oldest first.
+ */
 export function drainChat(): Captured[] {
   const out = buffer;
   buffer = [];

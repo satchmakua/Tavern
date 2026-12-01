@@ -43,6 +43,8 @@ function isHost(): boolean {
  * Broadcast only *new* content, one line per BlzSendSyncData (each well under the
  * ~255-char sync limit). New CHAT lines go once (deduped by id); DIR lines re-send
  * only when the directive block changes.
+ *
+ * @param text - The directive file's text.
  */
 function syncDirectives(text: string): void {
   const dirLines: string[] = [];

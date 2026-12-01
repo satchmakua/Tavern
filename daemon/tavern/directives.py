@@ -9,7 +9,7 @@ invented) so tuning gaps are visible rather than silently mis-mapped.
 from __future__ import annotations
 
 import re
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 # Canonical intents the Bridge knows how to translate (design §4). `mass_<unit>`
 # and `attack_<player>` are parameterized; the rest are bare.
@@ -29,14 +29,21 @@ _KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
-def _earliest(haystack: str, needles: Iterable[str]) -> Optional[int]:
+def _earliest(haystack: str, needles: Iterable[str]) -> int | None:
     idxs = [haystack.find(n) for n in needles]
     idxs = [i for i in idxs if i >= 0]
     return min(idxs) if idxs else None
 
 
-def _extract_unit(text: str) -> Optional[str]:
-    """Pull the unit out of 'mass grunts' / 'build more fiends' / 'pump archers'."""
+def _extract_unit(text: str) -> str | None:
+    """Pull the unit out of 'mass grunts' / 'build more fiends' / 'pump archers'.
+
+    Args:
+        text: The intent, lowercased.
+
+    Returns:
+        The unit's canonical name, or None if none is named.
+    """
     m = re.search(r"(?:mass|more|pump|spam|produce(?: more)?)\s+(?:of\s+)?([a-z][a-z]+)", text)
     return m.group(1).rstrip("s") if m else None
 
@@ -47,10 +54,17 @@ _MASS_RE = re.compile(r"^mass_[a-z][a-z]+$")
 _ATTACK_RE = re.compile(r"^attack_([A-Za-z][\w]*)$")
 
 
-def normalize_intent(raw: Optional[str], players: Iterable[str] = ()) -> tuple[Optional[str], Optional[str]]:
+def normalize_intent(raw: str | None, players: Iterable[str] = ()) -> tuple[str | None, str | None]:
     """Map a free-form intent to (canonical_intent, target_player).
 
     Returns (None, target) when nothing maps — caller decides how to surface it.
+
+    Args:
+        raw: The intent as the persona wrote it; None for none.
+        players: The players' names, for spotting an attack target.
+
+    Returns:
+        The canonical intent or None, and the target player or None.
     """
     if not raw:
         return (None, None)
@@ -68,13 +82,13 @@ def normalize_intent(raw: Optional[str], players: Iterable[str] = ()) -> tuple[O
     if m and m.group(1).lower() not in {"player", "them", "enemy"}:
         return ("attack_" + m.group(1), m.group(1))
 
-    target: Optional[str] = None
+    target: str | None = None
     for name in players:
         if name and re.search(rf"\b{re.escape(name.lower())}\b", s):
             target = name
             break
 
-    best: Optional[str] = None
+    best: str | None = None
     best_pos = None
     for needles, canon in _KEYWORDS:
         pos = _earliest(s, needles)
@@ -89,7 +103,15 @@ def normalize_intent(raw: Optional[str], players: Iterable[str] = ()) -> tuple[O
     return (best, target)
 
 
-def is_canonical(intent: Optional[str]) -> bool:
+def is_canonical(intent: str | None) -> bool:
+    """Whether an intent is in the controlled vocabulary.
+
+    Args:
+        intent: The intent; None or empty is never canonical.
+
+    Returns:
+        Whether its head is expand, tech, defend, creep, mass or attack.
+    """
     if not intent:
         return False
     head = intent.split("_", 1)[0]

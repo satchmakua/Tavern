@@ -8,20 +8,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
 import random
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
 
 from .bridge import DirectiveWriter, StateFileWatcher
 from .config import Config
-from .fakestate import FakeStateEmitter
-from .hub import Hub
-from .llm import FakeLLM, LLM, LLMError, OllamaClient
 from .directives import normalize_intent
+from .fakestate import FakeStateEmitter
+from .hub import ChatLine, Hub
 from .knowledge import ground
+from .llm import LLM, FakeLLM, LLMError, OllamaClient
 from .persona import Persona, load_personas
 from .schema import Directive, OutputParseError, parse_output
 from .strategy import GamePlan, Strategist
@@ -50,7 +50,11 @@ class _Color:
 
 
 def _enable_windows_vt() -> bool:
-    """Best-effort enable ANSI escapes on Windows; return True if color is usable."""
+    """Best-effort enable ANSI escapes on Windows.
+
+    Returns:
+        True if color is usable.
+    """
     if sys.platform != "win32":
         return True
     try:
@@ -72,20 +76,48 @@ def _ts() -> str:
 
 
 class Renderer:
+    """Prints the game's chat, events, directives, voice lines and plans to the console.
+
+    Args:
+        color: The console's color codes.
+    """
     def __init__(self, color: _Color) -> None:
         self.c = color
 
     def chat(self, persona: Persona, text: str) -> None:
+        """Print a persona's chat line, its name colored by side.
+
+        Args:
+            persona: The persona.
+            text: The line.
+        """
         tag = self.c.ally(persona.name) if persona.is_ally else self.c.enemy(persona.name)
         print(f"{self.c.dim(_ts())} {tag}: {text}")
 
     def human(self, speaker: str, text: str) -> None:
+        """Print a human's chat line.
+
+        Args:
+            speaker: Who said it.
+            text: The line.
+        """
         print(f"{self.c.dim(_ts())} {self.c.human(speaker)}: {text}")
 
     def event(self, text: str) -> None:
+        """Print a game event.
+
+        Args:
+            text: The event.
+        """
         print(f"{self.c.dim(_ts())} {self.c.dim('* ' + text)}")
 
     def directive(self, persona: Persona, d: Directive) -> None:
+        """Print the directive a persona issued.
+
+        Args:
+            persona: The persona.
+            d: The directive.
+        """
         bits = []
         if d.strategy:
             bits.append(f"strategy={d.strategy}")
@@ -96,15 +128,33 @@ class Renderer:
         print(self.c.dim(f"           » {persona.name} directive: {', '.join(bits)}"))
 
     def voice(self, persona: Persona, text: str) -> None:
+        """Print a line a persona says aloud.
+
+        Args:
+            persona: The persona.
+            text: The line.
+        """
         print(f"{self.c.dim(_ts())} 🔊 {persona.name} (voice): {text}")
 
     def plan(self, team: str, is_ally: bool, gp: GamePlan) -> None:
+        """Print a team's new plan and its rationale.
+
+        Args:
+            team: The team.
+            is_ally: Whether it is the allied team, for its color.
+            gp: The plan.
+        """
         tag = self.c.ally(team) if is_ally else self.c.enemy(team)
         print(f"{self.c.dim(_ts())} ◆ [{tag} plan] {gp.headline()}")
         if gp.rationale:
             print(self.c.dim(f"             ↳ {gp.rationale}"))
 
     def warn(self, text: str) -> None:
+        """Print a warning.
+
+        Args:
+            text: The warning.
+        """
         print(self.c.warn(f"           ! {text}"))
 
 
@@ -112,6 +162,18 @@ class Renderer:
 # coroutines
 # --------------------------------------------------------------------------- #
 async def persona_loop(persona: Persona, hub: Hub, llm: LLM, config: Config, render: Renderer) -> None:
+    """Run one persona: on each wake, ask the LLM for a turn and act on what it says.
+
+    Idle wakes are throttled; mention and event wakes are not. A turn can post chat,
+    queue a line to speak aloud, and issue a directive, its intent normalized first.
+
+    Args:
+        persona: The persona.
+        hub: The shared Hub.
+        llm: The LLM client.
+        config: The daemon's settings.
+        render: The console renderer.
+    """
     while True:
         await persona.wake.wait()
         priority = persona.consume_wake()
@@ -153,10 +215,18 @@ async def persona_loop(persona: Persona, hub: Hub, llm: LLM, config: Config, ren
 async def strategist_loop(
     strategist: Strategist, hub: Hub, config: Config, render: Renderer, is_ally: bool
 ) -> None:
-    """Deliberate per-team planner (Strategy track S1): slow cadence, fuller state."""
+    """Deliberate per-team planner (Strategy track S1): slow cadence, fuller state.
+
+    Args:
+        strategist: The team's strategist.
+        hub: The shared Hub.
+        config: The daemon's settings, with the cadence.
+        render: The console renderer.
+        is_ally: Whether it plans for the allied team.
+    """
     # First plan shortly after start (once some state exists), then on cadence.
     await asyncio.sleep(2.0)
-    prev_state: dict | None = None
+    prev_state: dict[str, Any] | None = None
     while True:
         state = hub.latest_state
         summary = summarize_team(state, strategist.team)
@@ -177,6 +247,12 @@ async def strategist_loop(
 
 
 async def idle_timer(persona: Persona, config: Config) -> None:
+    """Wake a persona for idle banter on its own jittered timer.
+
+    Args:
+        persona: The persona.
+        config: The daemon's settings, with the default interval and jitter.
+    """
     base = persona.idle_banter_seconds or config.idle_banter_seconds
     while True:
         wait = base + random.uniform(-config.idle_banter_jitter, config.idle_banter_jitter)
@@ -185,7 +261,13 @@ async def idle_timer(persona: Persona, config: Config) -> None:
 
 
 async def voice_consumer(hub: Hub, render: Renderer, tts: PiperTTS | None) -> None:
-    """One persona speaks aloud at a time (design §3)."""
+    """One persona speaks aloud at a time (design §3).
+
+    Args:
+        hub: The Hub, whose voice queue it drains.
+        render: The console renderer.
+        tts: The TTS engine; None prints the lines without speaking them.
+    """
     while True:
         persona, text = await hub.voice_out.get()
         render.voice(persona, text)
@@ -201,6 +283,18 @@ async def voice_consumer(hub: Hub, render: Renderer, tts: PiperTTS | None) -> No
 # orchestration
 # --------------------------------------------------------------------------- #
 async def run(config: Config, args: argparse.Namespace) -> int:
+    """Run the daemon: load the personas, start their loops, and feed them state.
+
+    The state comes from the live bridge or a FakeState scenario, for the given duration
+    or until interrupted.
+
+    Args:
+        config: The daemon's settings.
+        args: The parsed command line.
+
+    Returns:
+        The exit status: 0, or 1 when no persona is found or the scenario file is missing.
+    """
     color = _Color(enabled=(not args.no_color) and _enable_windows_vt())
     render = Renderer(color)
 
@@ -215,7 +309,7 @@ async def run(config: Config, args: argparse.Namespace) -> int:
     hub = Hub(config, rng=random.Random(args.seed))
     hub.register(personas)
 
-    def on_line(line, source: Persona | None) -> None:
+    def on_line(line: ChatLine, source: Persona | None) -> None:
         if source is not None:
             render.chat(source, line.text)
         elif line.kind == "human":
@@ -234,7 +328,7 @@ async def run(config: Config, args: argparse.Namespace) -> int:
         writer = DirectiveWriter(bridge_dir, hub, config, wc3=args.wc3)
         _console_on_line = on_line
 
-        def on_line_bridge(line, source: Persona | None) -> None:
+        def on_line_bridge(line: ChatLine, source: Persona | None) -> None:
             _console_on_line(line, source)  # tee to console for debugging
             writer.note_chat(line, source)
 
@@ -249,7 +343,7 @@ async def run(config: Config, args: argparse.Namespace) -> int:
     print(color.dim(
         f"Tavern daemon — {len(personas)} persona(s): "
         + ", ".join(p.name for p in personas)
-        + (f"  [fake-llm]" if args.fake_llm else f"  [ollama {config.ollama_host}]")
+        + ("  [fake-llm]" if args.fake_llm else f"  [ollama {config.ollama_host}]")
     ))
 
     # One Strategist per distinct team (Strategy track S1).
@@ -297,7 +391,7 @@ async def run(config: Config, args: argparse.Namespace) -> int:
                 render.warn(f"--voice could not start: {e}")
                 voice_in = None
 
-    tasks: list[asyncio.Task] = []
+    tasks: list[asyncio.Task[Any]] = []
     tasks.append(asyncio.create_task(voice_consumer(hub, render, tts)))
     for team, strategist in strategists.items():
         tasks.append(asyncio.create_task(
@@ -312,7 +406,7 @@ async def run(config: Config, args: argparse.Namespace) -> int:
     if args.bridge:
         watcher = StateFileWatcher(Path(args.bridge), hub, config, wc3=args.wc3)
         tasks.append(asyncio.create_task(watcher.run()))
-        tasks.append(asyncio.create_task(writer.run()))
+        tasks.append(asyncio.create_task(cast(DirectiveWriter, writer).run()))  # set above
         print(color.dim(f"  bridge: {Path(args.bridge).resolve()}  "
                         f"(reads {config.state_file_name}, writes {config.directive_file_name})"))
     elif args.scenario:
@@ -347,6 +441,14 @@ async def run(config: Config, args: argparse.Namespace) -> int:
 
 
 def cli(argv: list[str] | None = None) -> int:
+    """Parse the command line, apply its overrides, and run the daemon.
+
+    Args:
+        argv: The arguments; None for `sys.argv`.
+
+    Returns:
+        The exit status.
+    """
     parser = argparse.ArgumentParser(prog="tavern", description="Tavern Companion Daemon (M1: chat-only)")
     parser.add_argument("--fake-llm", action="store_true", help="run offline with a canned LLM (no Ollama)")
     parser.add_argument("--scenario", default=str(DEFAULT_SCENARIO), help="FakeState scenario JSON (or 'none')")
@@ -366,7 +468,7 @@ def cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:  # so em dashes / emoji don't choke a cp1252 console
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     except Exception:
         pass
 

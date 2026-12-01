@@ -17,7 +17,7 @@ outcome-feedback, and a constrained directive vocabulary land in S2.
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
@@ -44,32 +44,48 @@ STRATEGIST_SYSTEM = (
 
 
 class GamePlan(BaseModel):
-    """A team's current strategic plan. Held by the Strategist, read by personas."""
+    """A team's current strategic plan. Held by the Strategist, read by personas.
+
+    Attributes:
+        model_config: Unknown keys are ignored.
+        phase: The game phase: opening, early, mid or late.
+        intent: The intent, in the controlled vocabulary; None if it didn't map.
+        objective: The primary objective, in plain language.
+        target_player: Who to focus.
+        posture: The team's baseline aggression, 0 to 1.
+        tech_goal: What to tech toward, such as tier2, air or casters.
+        rationale: One short sentence on why.
+    """
 
     model_config = ConfigDict(extra="ignore")
 
-    phase: Optional[str] = None          # opening | early | mid | late
-    intent: Optional[str] = None         # controlled vocab (normalized in S2); None if unmapped
-    objective: Optional[str] = None      # the primary objective, plain language
-    target_player: Optional[str] = None  # who to focus
-    posture: Optional[float] = None      # 0..1 team aggression baseline
-    tech_goal: Optional[str] = None      # e.g. tier2, air, casters
-    rationale: Optional[str] = None      # one short sentence (logged / shown dim)
+    phase: str | None = None          # opening | early | mid | late
+    intent: str | None = None         # controlled vocab (normalized in S2); None if unmapped
+    objective: str | None = None      # the primary objective, plain language
+    target_player: str | None = None  # who to focus
+    posture: float | None = None      # 0..1 team aggression baseline
+    tech_goal: str | None = None      # e.g. tier2, air, casters
+    rationale: str | None = None      # one short sentence (logged / shown dim)
 
     @field_validator("posture")
     @classmethod
-    def _clamp(cls, v: Optional[float]) -> Optional[float]:
+    def _clamp(cls, v: float | None) -> float | None:
         return None if v is None else max(0.0, min(1.0, float(v)))
 
     @field_validator("phase", "intent", "objective", "target_player", "tech_goal", "rationale")
     @classmethod
-    def _blank_to_none(cls, v: Optional[str]) -> Optional[str]:
+    def _blank_to_none(cls, v: str | None) -> str | None:
         if v is None:
             return None
         v = str(v).strip()
         return v or None
 
     def headline(self) -> str:
+        """Summarize the plan on one line: phase, intent, objective, target, posture, tech goal.
+
+        Returns:
+            The headline.
+        """
         bits = []
         if self.phase:
             bits.append(self.phase)
@@ -86,11 +102,27 @@ class GamePlan(BaseModel):
         return " | ".join(bits) if bits else "(no plan yet)"
 
     def as_prompt_block(self) -> str:
-        """How a persona sees the team plan in its prompt."""
+        """How a persona sees the team plan in its prompt.
+
+        Returns:
+            The plan, as prompt text.
+        """
         return self.headline()
 
 
 def parse_plan(raw: str) -> GamePlan:
+    """Parse and validate a strategist's reply into a plan, normalizing its intent.
+
+    Args:
+        raw: The reply.
+
+    Returns:
+        The plan.
+
+    Raises:
+        OutputParseError: If the reply isn't valid JSON, isn't an object, or fails
+            validation.
+    """
     snippet = _extract_json(raw)
     try:
         data = json.loads(snippet)
@@ -110,17 +142,29 @@ def parse_plan(raw: str) -> GamePlan:
 
 def build_strategist_prompt(
     team_summary: str,
-    chat_history: list[dict],
-    prev_plan: Optional[GamePlan],
-    last_outcome: Optional[str] = None,
-    grounding: Optional[str] = None,
+    chat_history: list[dict[str, Any]],
+    prev_plan: GamePlan | None,
+    last_outcome: str | None = None,
+    grounding: str | None = None,
 ) -> str:
+    """Build the strategist's turn: notes, team state, recent chat, last plan and outcome.
+
+    Args:
+        team_summary: The team-scoped state summary.
+        chat_history: The recent chat, as prompts see it.
+        prev_plan: The current plan; None before the first.
+        last_outcome: What changed since the last plan.
+        grounding: The RTS notes for the races in play.
+
+    Returns:
+        The prompt.
+    """
     parts = [STRATEGIST_MARKER]
     if grounding:
         parts += ["[RTS NOTES]", grounding, ""]
     parts += ["[TEAM STATE]", team_summary, "", "[RECENT CHAT]"]
     if chat_history:
-        parts += [f"{l['speaker']}: {l['text']}" for l in chat_history]
+        parts += [f"{line['speaker']}: {line['text']}" for line in chat_history]
     else:
         parts.append("(quiet so far)")
     parts += ["", "[PREVIOUS PLAN]", prev_plan.headline() if prev_plan else "none"]
@@ -137,22 +181,39 @@ def build_strategist_prompt(
 
 
 class Strategist:
-    """One per team. Owns the team's GamePlan and proposes revisions."""
+    """One per team. Owns the team's GamePlan and proposes revisions.
+
+    Args:
+        team: The team it plans for.
+        llm: The LLM client.
+        model: The model to plan with.
+    """
 
     def __init__(self, team: str, llm: LLM, model: str) -> None:
         self.team = team
         self._llm = llm
         self._model = model
-        self.plan: Optional[GamePlan] = None
+        self.plan: GamePlan | None = None
         self.system_prompt = STRATEGIST_SYSTEM.format(team=team)
 
     async def propose(
         self,
         team_summary: str,
-        chat_history: list[dict],
-        last_outcome: Optional[str] = None,
-        grounding: Optional[str] = None,
+        chat_history: list[dict[str, Any]],
+        last_outcome: str | None = None,
+        grounding: str | None = None,
     ) -> GamePlan:
+        """Ask the LLM for a revised plan, and adopt it.
+
+        Args:
+            team_summary: The team-scoped state summary.
+            chat_history: The recent chat, as prompts see it.
+            last_outcome: What changed since the last plan.
+            grounding: The RTS notes for the races in play.
+
+        Returns:
+            The new plan.
+        """
         user = build_strategist_prompt(
             team_summary, chat_history, self.plan, last_outcome, grounding
         )

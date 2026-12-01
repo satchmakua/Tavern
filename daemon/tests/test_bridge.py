@@ -53,8 +53,8 @@ def test_directives_latest_wins_per_player(tmp_path):
     hub.record_directive(p, Directive(strategy="expand_now", aggression=0.3))
     hub.record_directive(p, Directive(strategy="attack", aggression=0.9))
     writer.flush()
-    lines = [l for l in (tmp_path / cfg.directive_file_name).read_text(encoding="utf-8").split("\n")
-             if l.startswith("DIR|3")]
+    lines = [line for line in (tmp_path / cfg.directive_file_name).read_text(encoding="utf-8").split("\n")
+             if line.startswith("DIR|3")]
     assert lines == ["DIR|3|attack|0.9|"]
 
 

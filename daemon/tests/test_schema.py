@@ -1,6 +1,6 @@
 import pytest
 
-from tavern.schema import OutputParseError, PersonaOutput, parse_output
+from tavern.schema import OutputParseError, parse_output
 
 
 def test_parse_basic():
