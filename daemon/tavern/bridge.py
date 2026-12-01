@@ -19,7 +19,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, cast
 
 from .config import Config
 from .hub import ChatLine, DirectiveRecord, Hub
@@ -34,7 +34,14 @@ def _atomic_write(path: Path, data: str) -> None:
 
 
 def _san(s: str) -> str:
-    """Keep pipe-delimited fields intact."""
+    """Keep pipe-delimited fields intact.
+
+    Args:
+        s: A field's text.
+
+    Returns:
+        The text with pipes and line breaks replaced.
+    """
     return s.replace("|", "/").replace("\n", " ").replace("\r", " ")
 
 
@@ -44,6 +51,12 @@ class DirectiveWriter:
     Driven by Hub hooks (no new plumbing in the loops): `note_chat` off `hub.on_line`
     captures AI chat lines; `note_directive` off `hub.on_directive` captures per-player
     directives.
+
+    Args:
+        bridge_dir: The map's `CustomMapData` folder, where the files go.
+        hub: The Hub whose lines and directives it writes.
+        config: The daemon's settings: file names, limits and the flush cadence.
+        wc3: True to write the w3ts `File` format for the real map; False for raw text.
     """
 
     def __init__(self, bridge_dir: Path, hub: Hub, config: Config, *, wc3: bool = False) -> None:
@@ -62,7 +75,13 @@ class DirectiveWriter:
         self._directives: dict[str, dict[str, Any]] = {}
         self._dirty = True  # write once at startup so the file always exists
 
-    def note_chat(self, line: ChatLine, source: Optional[Persona]) -> None:
+    def note_chat(self, line: ChatLine, source: Persona | None) -> None:
+        """Queue a persona's chat line for the map; human and system lines are skipped.
+
+        Args:
+            line: The chat line.
+            source: The persona who said it, if a persona did.
+        """
         if line.kind != "ai" or source is None:
             return
         self._chat.append({"id": self._next_id, "persona": source.name, "text": line.text})
@@ -72,6 +91,11 @@ class DirectiveWriter:
         self._dirty = True
 
     def note_directive(self, rec: DirectiveRecord) -> None:
+        """Record a persona's latest directive, replacing its player's previous one.
+
+        Args:
+            rec: The directive and who issued it.
+        """
         d = rec.directive
         self._directives[str(rec.player_id)] = {
             "strategy": d.strategy,
@@ -82,6 +106,12 @@ class DirectiveWriter:
 
     def note_plan(self, team: str, plan: Any) -> None:
         # plans aren't sent to the map (the map switches on per-player directives).
+        """Ignore a team plan: the map acts on per-player directives, not on plans.
+
+        Args:
+            team: The team.
+            plan: Its plan.
+        """
         return
 
     def _payload(self) -> str:
@@ -97,6 +127,12 @@ class DirectiveWriter:
         return "\n".join(lines)
 
     def flush(self) -> bool:
+        """Write the pending lines and directives, if anything changed.
+
+        Returns:
+            True if it wrote; False if there was nothing new, or a transient lock blocked
+            the write (it retries on the next flush).
+        """
         if not self._dirty:
             return False
         content = self._payload()
@@ -111,8 +147,14 @@ class DirectiveWriter:
         return True
 
     def _write_seq(self, content: str) -> None:
-        """Rotating-filename write to defeat the Preload cache bug; a cursor file lets
-        the map skip the backlog (seq) and pre-game chat (maxChatId) at start."""
+        """Rotating-filename write to defeat the Preload cache bug.
+
+        A cursor file lets the map skip the backlog (seq) and pre-game chat (maxChatId) at
+        start.
+
+        Args:
+            content: The directive file's text.
+        """
         seq = self._seq
         _atomic_write(self.dir / f"{self._seq_prefix}{seq}.txt", encode_file(content))
         max_chat_id = self._next_id - 1
@@ -126,6 +168,7 @@ class DirectiveWriter:
         self._seq = seq + 1
 
     async def run(self) -> None:
+        """Flush now, then again every flush interval, until cancelled."""
         self.flush()  # ensure the file exists immediately
         while True:
             await asyncio.sleep(self._flush_interval)
@@ -133,17 +176,29 @@ class DirectiveWriter:
 
 
 class StateFileWatcher:
-    """Tails TavernState.txt and feeds changes into the Hub (mirrors FakeStateEmitter)."""
+    """Tails TavernState.txt and feeds changes into the Hub (mirrors FakeStateEmitter).
+
+    Args:
+        bridge_dir: The map's `CustomMapData` folder.
+        hub: The Hub to feed.
+        config: The daemon's settings: the file name and the poll interval.
+        wc3: True to read the w3ts `File` format the real map writes; False for raw text.
+    """
 
     def __init__(self, bridge_dir: Path, hub: Hub, config: Config, *, wc3: bool = False) -> None:
         self.path = bridge_dir / config.state_file_name
         self.hub = hub
         self.wc3 = wc3
         self._interval = config.state_poll_interval
-        self._last_mtime: Optional[float] = None
+        self._last_mtime: float | None = None
 
     def poll_once(self) -> bool:
-        """Read the state file if it changed; return True if applied."""
+        """Read the state file if it changed, and apply it.
+
+        Returns:
+            True if a new snapshot was applied; False if nothing changed, or the file was
+            missing, locked or half-written.
+        """
         try:
             mtime = self.path.stat().st_mtime
         except OSError:
@@ -154,13 +209,13 @@ class StateFileWatcher:
             raw = self.path.read_text(encoding="utf-8")
         except OSError:
             return False
-        text: Optional[str] = raw
+        text: str | None = raw
         if self.wc3:
             text = decode_file(raw)  # unwrap the w3ts File format
             if text is None:
                 return False  # not a complete File yet (mid-write)
         try:
-            data = json.loads(text)
+            data = json.loads(cast(str, text))  # a None text returned above
         except json.JSONDecodeError:
             return False  # half-written; retry next poll
         self._last_mtime = mtime
@@ -176,6 +231,7 @@ class StateFileWatcher:
                 self.hub.post_chat(entry.get("speaker", "player"), text, kind="human")
 
     async def run(self) -> None:
+        """Poll the state file every poll interval, until cancelled."""
         while True:
             self.poll_once()
             await asyncio.sleep(self._interval)

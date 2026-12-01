@@ -43,8 +43,11 @@ python -m tavern --fake-llm --speed 4 --seed 1
 python -m tavern --persona Dakkar            # M1: one persona
 python -m tavern                             # all personas in /personas
 
-# Tests:
+# Tests, and the checks CI runs (install them with: python -m pip install -e ".[dev]"):
 python -m pytest
+ruff check .          # lint, docstrings included (Google style)
+pydoclint tavern      # docstrings match the signatures
+mypy                  # type-check (strict)
 ```
 
 ### Useful flags

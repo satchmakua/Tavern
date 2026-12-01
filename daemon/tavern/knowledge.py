@@ -1,6 +1,8 @@
-"""Strategy track S2 — grounding. Compact RTS knowledge fed to the Strategist so
-its plans rest on real heuristics (build orders, timings, matchup principles)
-rather than vibes. Kept terse on purpose: it goes in every strategist prompt.
+"""Strategy track S2 — grounding: compact RTS knowledge for the Strategist's prompt.
+
+It makes the plans rest on real heuristics (build orders, timings, matchup
+principles) rather than vibes. Kept terse on purpose: it goes in every strategist
+prompt.
 
 This is the lightweight, in-prompt form. Heavier retrieval (RAG over pro replays
 / guides) is a later upgrade; the interface here (`ground(state, team)`) stays the
@@ -38,7 +40,15 @@ def _races_on(state: dict[str, Any], team: str, *, ours: bool) -> list[str]:
 
 
 def ground(state: dict[str, Any], team: str) -> str:
-    """Return a short knowledge block tailored to the races actually in play."""
+    """Return a short knowledge block tailored to the races actually in play.
+
+    Args:
+        state: The game-state snapshot.
+        team: The team being planned for.
+
+    Returns:
+        The knowledge block.
+    """
     if not state:
         return _TIMINGS
     lines: list[str] = []

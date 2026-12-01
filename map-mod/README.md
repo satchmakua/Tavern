@@ -25,5 +25,6 @@ compiled `war3map.lua`. Bridge source under `src/bridge/`:
 - `main.ts` — host-gated timers wiring it together
 
 Build: `cd map-mod && npm install && npm run build` (add the source map + `npm run test` to launch).
+Checks: `npm run typecheck` (`tsc`) and `npm run lint` (ESLint: TSDoc on every export in `src/`).
 Remaining: swap the source map to the AMAI'd `LostTemple.w3x`, the daemon↔w3ts-`File` codec
 (one in-game format capture), and the AMAI directive hook (M6). See [docs/bridge-protocol.md](../docs/bridge-protocol.md).

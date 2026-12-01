@@ -13,7 +13,13 @@ import { renderChat, renderSystem } from "./chat";
 
 let lastChatId = 0;
 
-/** Split on a literal separator (Lua has no string.split). */
+/**
+ * Split on a literal separator (Lua has no string.split).
+ *
+ * @param s - The string.
+ * @param sep - The separator, matched literally.
+ * @returns The pieces, empty ones included.
+ */
 export function split(s: string, sep: string): string[] {
   const out: string[] = [];
   let start = 1;
@@ -29,6 +35,12 @@ export function split(s: string, sep: string): string[] {
   return out;
 }
 
+/**
+ * Apply a directive payload: render each new CHAT line once, and trace each DIR line on
+ * screen.
+ *
+ * @param text - The payload: newline-separated, pipe-delimited lines.
+ */
 export function applyDirectives(text: string): void {
   for (const line of split(text, "\n")) {
     if (line === "") continue;

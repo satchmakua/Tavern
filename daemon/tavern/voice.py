@@ -19,8 +19,9 @@ import sys
 import tempfile
 import threading
 import wave
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, cast
 
 from .config import Config
 
@@ -36,7 +37,11 @@ _VOICE_ALIASES = {
 
 
 def _play_wav(path: Path) -> None:
-    """Blocking playback (keeps one-voice-at-a-time). Best-effort across OSes."""
+    """Blocking playback (keeps one-voice-at-a-time). Best-effort across OSes.
+
+    Args:
+        path: The wav file.
+    """
     try:
         if sys.platform == "win32":
             import winsound
@@ -51,6 +56,11 @@ def _play_wav(path: Path) -> None:
 
 
 class PiperTTS:
+    """Text to speech through the installed Piper binary and voices.
+
+    Args:
+        config: The daemon's settings: the binary, the voices and the default voice.
+    """
     def __init__(self, config: Config) -> None:
         self.exe = config.piper_exe
         self.voices_dir = config.piper_voices_dir
@@ -65,10 +75,19 @@ class PiperTTS:
 
     @property
     def available(self) -> bool:
+        """Whether Piper and at least one voice are installed."""
         return self.exe.exists() and bool(self._available)
 
-    def resolve(self, voice: Optional[str]) -> Optional[Path]:
-        """persona.voice → an installed .onnx, via alias map then default fallback."""
+    def resolve(self, voice: str | None) -> Path | None:
+        """persona.voice → an installed .onnx, via alias map then default fallback.
+
+        Args:
+            voice: The persona's voice id; None for the default.
+
+        Returns:
+            The voice file: the persona's, else the default, else any installed voice; None
+            if none is installed.
+        """
         name = _VOICE_ALIASES.get(voice or "", voice or "")
         if name in self._available:
             return self._available[name]
@@ -76,8 +95,16 @@ class PiperTTS:
             return self._available[self.default_voice]
         return next(iter(self._available.values()), None)
 
-    def synth(self, text: str, voice: Optional[str]) -> Optional[Path]:
-        """Synthesize `text` with `voice` → a wav path (None if Piper unavailable)."""
+    def synth(self, text: str, voice: str | None) -> Path | None:
+        """Synthesize `text` with `voice` → a wav path (None if Piper unavailable).
+
+        Args:
+            text: The line.
+            voice: The persona's voice id.
+
+        Returns:
+            The wav file, or None.
+        """
         model = self.resolve(voice)
         if not model or not self.exe.exists():
             return None
@@ -94,7 +121,13 @@ class PiperTTS:
             return None
         return out if out.exists() else None
 
-    def speak(self, text: str, voice: Optional[str]) -> None:
+    def speak(self, text: str, voice: str | None) -> None:
+        """Synthesize a line and play it, blocking until it finishes.
+
+        Args:
+            text: The line.
+            voice: The persona's voice id.
+        """
         wav = self.synth(text, voice)
         if wav:
             _play_wav(wav)
@@ -105,15 +138,29 @@ def _clean_transcript(raw: str) -> str:
 
 
 class WhisperSTT:
+    """Speech to text through the installed whisper.cpp binary and model.
+
+    Args:
+        config: The daemon's settings: the binary and the model.
+    """
     def __init__(self, config: Config) -> None:
         self.exe = config.whisper_exe
         self.model = config.whisper_model
 
     @property
     def available(self) -> bool:
+        """Whether whisper.cpp and its model are installed."""
         return self.exe.exists() and self.model.exists()
 
     def transcribe(self, wav: Path) -> str:
+        """Transcribe a wav file.
+
+        Args:
+            wav: The recording.
+
+        Returns:
+            The text; empty when whisper is unavailable or fails.
+        """
         if not self.available:
             return ""
         try:
@@ -129,7 +176,7 @@ class WhisperSTT:
         return _clean_transcript(proc.stdout)
 
 
-def _write_wav(path: Path, frames, samplerate: int) -> None:
+def _write_wav(path: Path, frames: Any, samplerate: int) -> None:
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)  # int16
@@ -142,6 +189,11 @@ class VoiceInput:
 
     Lazily imports sounddevice + pynput. Construct with the asyncio loop so the
     callback (fired from a worker thread) can be marshalled back safely.
+
+    Args:
+        config: The daemon's settings: the key, the mic and the speaker's name.
+        stt: The speech-to-text engine.
+        on_utterance: Called with the speaker and the text of each utterance.
     """
 
     def __init__(
@@ -155,27 +207,28 @@ class VoiceInput:
         self.on_utterance = on_utterance
         self.speaker = config.speaker_name
         self._recording = False
-        self._frames: list = []
-        self._stream = None
-        self._listener = None
-        self._sd = None
+        # numpy, sounddevice and pynput objects: optional, untyped, and imported lazily.
+        self._frames: list[Any] = []
+        self._stream: Any = None
+        self._listener: Any = None
+        self._sd: Any = None
 
-    def _match_key(self, key) -> bool:
+    def _match_key(self, key: Any) -> bool:
         from pynput import keyboard
 
         want = self.config.ptt_key
         special = getattr(keyboard.Key, want, None)
         if special is not None:
-            return key == special
+            return cast(bool, key == special)
         return getattr(key, "char", None) == want
 
-    def _on_press(self, key) -> None:
+    def _on_press(self, key: Any) -> None:
         if self._recording or not self._match_key(key):
             return
         self._recording = True
         self._frames = []
 
-        def _cb(indata, frames, time_info, status):
+        def _cb(indata: Any, frames: int, time_info: Any, status: Any) -> None:
             if self._recording:
                 self._frames.append(indata.copy())
 
@@ -188,7 +241,7 @@ class VoiceInput:
         )
         self._stream.start()
 
-    def _on_release(self, key) -> None:
+    def _on_release(self, key: Any) -> None:
         if not self._recording or not self._match_key(key):
             return
         self._recording = False
@@ -200,7 +253,7 @@ class VoiceInput:
             self._stream = None
         threading.Thread(target=self._finish, args=(list(self._frames),), daemon=True).start()
 
-    def _finish(self, frames: list) -> None:
+    def _finish(self, frames: list[Any]) -> None:
         if not frames:
             return
         import numpy as np
@@ -222,6 +275,7 @@ class VoiceInput:
         self._listener.start()
 
     def stop(self) -> None:
+        """Stop listening, and close any open recording."""
         if self._listener is not None:
             self._listener.stop()
             self._listener = None

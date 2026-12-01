@@ -1,5 +1,6 @@
-"""FakeState emitter: replays a scripted scenario into the Hub on a timer, so the
-daemon can be built and tuned with the game closed (design M1).
+"""FakeState emitter: replays a scripted scenario into the Hub on a timer.
+
+That way the daemon can be built and tuned with the game closed (design M1).
 
 Scenario file (JSON):
 
@@ -27,6 +28,13 @@ from .hub import Hub
 
 
 class FakeStateEmitter:
+    """Replays a scenario file's timeline into the Hub.
+
+    Args:
+        hub: The Hub to feed.
+        scenario_path: The scenario file.
+        speed: The playback speed; 2.0 runs it twice as fast.
+    """
     def __init__(self, hub: Hub, scenario_path: Path, *, speed: float = 1.0) -> None:
         self.hub = hub
         self.scenario_path = scenario_path
@@ -40,11 +48,13 @@ class FakeStateEmitter:
 
     @property
     def duration(self) -> float:
+        """How long the scenario takes to play at this speed, in seconds."""
         if not self._timeline:
             return 0.0
         return float(self._timeline[-1].get("at", 0)) / max(self.speed, 1e-6)
 
     async def run(self) -> None:
+        """Play the timeline, applying each step at its time."""
         start = asyncio.get_event_loop().time()
         for step in self._timeline:
             target = start + float(step.get("at", 0)) / max(self.speed, 1e-6)

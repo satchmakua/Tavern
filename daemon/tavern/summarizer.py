@@ -1,5 +1,6 @@
-"""Reduce a raw game-state snapshot to ~15-20 lines of natural language, scoped
-to one player's perspective, before it's fed to the LLM (design §9).
+"""Reduce a raw game-state snapshot to ~15-20 lines of natural language for the LLM.
+
+The summary is scoped to one player's perspective (design §9).
 
 Feeding raw state every tick burns context and confuses the model. The snapshot
 shape is whatever the Bridge writes; this summarizer is tolerant of missing keys
@@ -29,7 +30,15 @@ def _fmt_player(pid: str, p: dict[str, Any]) -> str:
 
 
 def summarize(state: dict[str, Any], player_id: int) -> str:
-    """Return a compact, player-scoped natural-language summary of `state`."""
+    """Return a compact, player-scoped natural-language summary of `state`.
+
+    Args:
+        state: The game-state snapshot.
+        player_id: The player whose view it is.
+
+    Returns:
+        The summary.
+    """
     if not state:
         return "No game state yet — you're in the lobby / opening seconds."
 
@@ -71,7 +80,15 @@ def summarize(state: dict[str, Any], player_id: int) -> str:
 
 
 def summarize_team(state: dict[str, Any], team: str) -> str:
-    """A fuller, team-scoped summary for the Strategist (both sides, all members)."""
+    """A fuller, team-scoped summary for the Strategist (both sides, all members).
+
+    Args:
+        state: The game-state snapshot.
+        team: The team whose view it is.
+
+    Returns:
+        The summary.
+    """
     if not state:
         return "No game state yet — lobby / opening seconds."
 
@@ -120,6 +137,14 @@ def summarize_outcome(
 
     Coarse but honest signals (army trend via food + the latest events). Real
     richness arrives with live game state in M5+; the interface holds.
+
+    Args:
+        prev_state: The snapshot at the last plan; None before the first.
+        cur_state: The snapshot now.
+        team: The team planning.
+
+    Returns:
+        The outcome, in a line or two.
     """
     if not prev_state:
         return "first plan; no prior outcome yet."
@@ -137,7 +162,16 @@ def build_user_prompt(
     chat_history: list[dict[str, Any]],
     team_plan: str | None = None,
 ) -> str:
-    """Assemble the per-turn persona message: state + team plan + recent chat."""
+    """Assemble the per-turn persona message: state + team plan + recent chat.
+
+    Args:
+        state_summary: The player-scoped state summary.
+        chat_history: The recent chat, as prompts see it.
+        team_plan: The team plan's prompt block, if there is a plan.
+
+    Returns:
+        The message.
+    """
     parts = ["[GAME STATE]", state_summary]
     if team_plan:
         parts += ["", "[YOUR TEAM'S PLAN]", team_plan,
